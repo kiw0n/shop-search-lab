@@ -1,17 +1,25 @@
-"""개선한 검색: 가격·카테고리는 SQL로 거르고, 뜻 점수에 글자 점수를 더해 상품을 고른다. (미션 4)
+"""개선한 검색: 조건은 SQL로 거르고, 뜻 점수 두 개와 글자 점수를 상품 단위로 섞는다. (미션 4)
 
-0. "있어요?", "얼마예요?" 같은 말은 뺀다.
-1. "2만 원 이하", "3만원대" 같은 가격 조건과 "신발", "반려동물 용품" 같은 카테고리를 질문에서 읽는다.
-2. 조건에 맞는 상품만 남긴다.
-3. 상품마다 (뜻 점수 + 글자 점수)를 구해 높은 순서로 돌려준다.
-4. "가장 비싼/싼"이 있으면 그 물건들 안에서 가격 순서로 놓는다.
+0. 상품 코드(CP-1005)가 있으면 그 상품을 맨 위에 놓는다. "있어요?", "얼마예요?" 같은 말은 뺀다.
+1. "2만 원 이하", "3만원대" 같은 가격 조건과 "신발", "반려동물 용품", "겉옷" 같은 상품 종류를 질문에서 읽어 거른다.
+2. 상품마다 점수 세 개를 구해 섞는다.
+   - 한국어 모델(ko-sroberta)의 뜻 점수, 미션 3 모델(e5-small-ko)의 뜻 점수
+   - 글자 점수: 자음·모음까지 쪼개 비교해 "긁어요"와 "긁는"도 비슷하다고 본다
+3. "가장 비싼/싼"이 있으면 그 물건들 안에서 가격 순서로 놓는다.
 """
 
 import re
+import unicodedata
+from functools import lru_cache
+from statistics import mean, pstdev
 
 from db.connect import connect
 
-WORD_WEIGHT = 0.15  # 글자 점수를 섞는 비율
+KO_MODEL = "jhgan/ko-sroberta-multitask"  # 한국어 문장으로 학습한 무료 모델(768차원)
+# 섞는 비율
+KO_WEIGHT = 1.0
+E5_WEIGHT = 0.5
+LETTER_WEIGHT = 22.0
 
 # 카테고리를 부르는 말 → products 표의 카테고리 이름
 CATEGORIES = {
@@ -20,6 +28,18 @@ CATEGORIES = {
     "뷰티": "뷰티", "화장품": "뷰티", "식품": "식품", "먹거리": "식품", "문구": "문구", "문구류": "문구",
     "반려동물": "반려동물", "반려동물용품": "반려동물", "애완용품": "반려동물", "유아": "유아", "유아용품": "유아",
 }  # fmt: skip
+
+# 이 말로 끝나는 질문은 그 종류의 상품만 찾는다. ("산에 갈 때 입을 겉옷" → 의류)
+KINDS = {
+    "의류": ("옷", "바지", "셔츠", "재킷", "자켓", "점퍼", "외투", "코트", "패딩", "니트", "스웨터"),
+    "신발": ("신발", "구두", "운동화", "부츠", "장화", "슬리퍼", "샌들", "로퍼"),
+}
+OTHER_WEARERS = re.compile(r"강아지|고양이|반려|아기|신생아")  # "강아지 옷"은 의류가 아니다
+
+# 동물 이름은 반려동물 상품 대부분에 들어 있어 점수를 비슷하게 올린다.
+# 그래서 동물 이름을 뺀 질문("밥 챙겨 주는 기계")으로도 점수를 구해 섞는다.
+PET = re.compile(r"(강아지|고양이|반려견|반려묘)(에게|이|가|는|를|의)?\s+")
+NO_PET_WEIGHT = 0.7
 
 DIGITS = {c: i for i, c in enumerate("일이삼사오육칠팔구", start=1)}
 MONEY = r"(?:([\d.]+|[일이삼사오육칠팔구])?(십)?\s*만\s*)?(?:([\d,]+|[일이삼사오육칠팔구])?\s*(천)\s*|([\d,]{4,})\s*)?원?"
@@ -32,6 +52,7 @@ FILLER = re.compile(
     r"((은|는|이|가)\s+)?(있어요|있나요|있을까요|있니|얼마\S*|팔아요|파나요|파세요|어떻게\s*(돼|되)\S*|"
     r"(추천|소개)\s*(좀\s*)?(해|부탁)\s*\S*|(알려|찾아|보여|골라)\s*(줘|주)\S*)(?=[\s?!.]|$)[?!.]*"
 )
+SKU = re.compile(r"[A-Za-z]{2}-\d{4}")  # 상품 코드
 PARTICLES = re.compile(r"(에서|으로|부터|까지|이나|에게|은|는|이|가|을|를|에|의|도|로|와|과)$")
 # 가격 뒤에 붙는 말: (정규식, 조건 종류)
 LIMITS = [
@@ -101,33 +122,69 @@ def read_category(text: str, has_condition: bool) -> str | None:
             category = CATEGORIES.get(name) or CATEGORIES.get(name.removesuffix("용품"))
             if category:
                 return category
+    if words and not OTHER_WEARERS.search(text):
+        for category, names in KINDS.items():
+            if words[-1].rstrip("?!.").endswith(names):
+                return category
     return None
 
 
-def word_scores(text: str, bodies: dict[str, str]) -> dict[str, float]:
-    """질문 단어가 상품 글에 들어 있는 비율. 드문 단어일수록 크게 센다."""
-    words = [PARTICLES.sub("", w) if len(w) > 2 else w for w in text.split()]
-    words = [w for w in words if len(w) > 1]
-    found = {w: {pid for pid, body in bodies.items() if w.lower() in body.lower()} for w in words}
-    weight = {w: 1 / len(found[w]) ** 0.5 if found[w] else 1 for w in words}
-    total = sum(weight.values()) or 1
-    return {pid: sum(weight[w] for w in words if pid in found[w]) / total for pid in bodies}
+@lru_cache(maxsize=1)
+def load_ko_model():
+    """모델은 처음 검색할 때 한 번만 불러온다."""
+    from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer(KO_MODEL)
 
 
-def meaning_scores(conn, text: str) -> dict[str, float]:
-    """상품마다 질문과 가장 가까운 조각의 뜻 점수 (1에 가까울수록 가깝다)."""
-    from search.vector import embed_query
+def split_letters(text: str) -> str:
+    """'긁는'을 자음·모음으로 쪼갠다. '긁어요'와 앞부분이 같아진다."""
+    return unicodedata.normalize("NFD", text.lower())
 
+
+@lru_cache(maxsize=1)
+def letter_index():
+    """상품마다 글을 하나로 이어 글자 조각(2~4개)의 TF-IDF 표를 만든다. 처음 한 번만 만든다."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
+    rows = connect().execute(
+        """SELECT p.id, p.name || ' ' || group_concat(substr(c.body, instr(c.body, '] ') + 2), ' ')
+           FROM products p JOIN chunks c ON c.product_id = p.id GROUP BY p.id"""
+    ).fetchall()
+    vectorizer = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4), sublinear_tf=True)
+    return [pid for pid, _ in rows], vectorizer, vectorizer.fit_transform([split_letters(t) for _, t in rows])
+
+
+def letter_scores(text: str) -> dict[str, float]:
+    pids, vectorizer, table = letter_index()
+    scores = (table @ vectorizer.transform([split_letters(text)]).T).toarray().ravel()
+    return dict(zip(pids, scores))
+
+
+def meaning_scores(conn, table: str, vector: bytes) -> dict[str, float]:
+    """상품마다 질문과 가장 가까운 조각의 뜻 점수. 모델마다 점수 범위가 달라 평균 0, 표준편차 1로 맞춘다."""
     n = conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
     rows = conn.execute(
-        """SELECT c.product_id, 1 - v.distance FROM chunks_vec v JOIN chunks c ON c.id = v.rowid
-           WHERE v.embedding MATCH ? AND k = ? ORDER BY v.distance""",
-        (embed_query(text), n),
+        f"""SELECT c.product_id, 1 - v.distance FROM {table} v JOIN chunks c ON c.id = v.rowid
+            WHERE v.embedding MATCH ? AND k = ? ORDER BY v.distance""",
+        (vector, n),
     )
     best: dict[str, float] = {}
     for pid, score in rows:
         best.setdefault(pid, score)  # 가까운 순서라 처음 나온 것이 가장 가까운 조각
-    return best
+    average, spread = mean(best.values()), pstdev(best.values()) or 1
+    return {pid: (score - average) / spread for pid, score in best.items()}
+
+
+def mixed_scores(conn, text: str) -> dict[str, float]:
+    """뜻 점수 두 개와 글자 점수를 상품 단위로 섞는다."""
+    from search.vector import embed_query
+
+    ko_vector = load_ko_model().encode(text, normalize_embeddings=True).astype("float32").tobytes()
+    ko = meaning_scores(conn, "chunks_vec_ko", ko_vector)
+    e5 = meaning_scores(conn, "chunks_vec", embed_query(text))
+    letters = letter_scores(text)
+    return {pid: KO_WEIGHT * ko[pid] + E5_WEIGHT * e5[pid] + LETTER_WEIGHT * letters[pid] for pid in ko}
 
 
 def search(query: str, k: int = 5) -> list[str]:
@@ -142,18 +199,25 @@ def search(query: str, k: int = 5) -> list[str]:
     category = read_category(text, has_condition=bool(low or high < 10**9 or order))
 
     products = conn.execute(
-        """SELECT p.id, p.name, p.price, group_concat(c.body, ' ') FROM products p JOIN chunks c ON c.product_id = p.id
-           WHERE p.price BETWEEN ? AND ? AND (? IS NULL OR p.category = ?) GROUP BY p.id""",
+        """SELECT id, name, price FROM products
+           WHERE price BETWEEN ? AND ? AND (? IS NULL OR category = ?)""",
         (low, high, category, category),
     ).fetchall()
-    meaning = meaning_scores(conn, text)
-    words = word_scores(text, {pid: body for pid, _, _, body in products})
-    score = {pid: meaning[pid] + WORD_WEIGHT * words[pid] for pid, *_ in products}
+
+    score = mixed_scores(conn, text)
+    rest = PET.sub("", text)
+    if rest and rest != text:
+        rest_score = mixed_scores(conn, rest)
+        score = {pid: (1 - NO_PET_WEIGHT) * score[pid] + NO_PET_WEIGHT * rest_score[pid] for pid in score}
+    score = {pid: score[pid] for pid, *_ in products}
     ranked = sorted(score, key=score.get, reverse=True)
 
+    if code := SKU.search(query):  # 상품 코드가 있으면 그 상품을 맨 위에 놓는다
+        exact = [pid for (pid,) in conn.execute("SELECT id FROM products WHERE sku = ?", (code.group().upper(),))]
+        ranked = exact + [pid for pid in ranked if pid not in exact]
     if order:  # 가장 비싼/싼: 이름에 그 물건이 들어 있는 상품 → 없으면 카테고리 전체 → 없으면 점수 상위 3개
-        price = {pid: p for pid, _, p, _ in products}
-        named = [pid for pid, name, _, _ in products if all(PARTICLES.sub("", w) in name for w in text.split())]
+        price = {pid: p for pid, _, p in products}
+        named = [pid for pid, name, _ in products if all(PARTICLES.sub("", w) in name for w in text.split())]
         target = named or (ranked if category else ranked[:3])
         target = sorted(target, key=lambda pid: order * price[pid])
         ranked = target + [pid for pid in ranked if pid not in target]

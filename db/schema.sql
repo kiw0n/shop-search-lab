@@ -1,5 +1,6 @@
 -- 테이블 만들기. python db/load_data.py 를 실행할 때마다 지우고 다시 만든다.
 
+DROP TABLE IF EXISTS chunks_vec_ko;
 DROP TABLE IF EXISTS chunks_vec;
 DROP TABLE IF EXISTS chunks;
 DROP TABLE IF EXISTS pages;
@@ -34,4 +35,9 @@ CREATE TABLE chunks (
 -- distance_metric=cosine: 뜻이 가까운 정도를 거리로 재고, 작을수록 가깝다.
 CREATE VIRTUAL TABLE chunks_vec USING vec0 (
     embedding float[384] distance_metric=cosine
+);
+
+-- 미션 4에서 더한 한국어 모델 jhgan/ko-sroberta-multitask 의 벡터(768차원). rowid 는 chunks.id 와 같다.
+CREATE VIRTUAL TABLE chunks_vec_ko USING vec0 (
+    embedding float[768] distance_metric=cosine
 );
