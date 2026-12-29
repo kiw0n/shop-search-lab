@@ -1,0 +1,11 @@
+[
+  {"id": "r1", "question": "세탁기로 빨 수 있는 패딩 있어요? 어떻게 빨아요?", "product": "P002", "facts": ["울 코스"]},
+  {"id": "r2", "question": "여름에 입기 시원한 바지는 얼마예요?", "product": "P001", "facts": ["39,000"]},
+  {"id": "r3", "question": "에어프라이어 바구니 식기세척기에 넣어도 돼요?", "product": "P013", "facts": ["식기세척기"]},
+  {"id": "r4", "question": "인덕션에서 쓸 수 있는 냄비 크기가 어떻게 돼요?", "product": "P014", "facts": ["20cm"]},
+  {"id": "r5", "question": "캠핑 버너 가스통이 뜨거워지면 위험하지 않나요?", "product": "P029", "facts": ["안전장치"]},
+  {"id": "r6", "question": "피부가 예민한데 쓸 수 있는 선크림 있어요?", "product": "P032", "facts": ["무기자차"]},
+  {"id": "r7", "question": "변기에 버릴 수 있는 고양이 모래 있나요?", "product": "P049", "facts": ["변기"]},
+  {"id": "r8", "question": "비행기에 들고 탈 수 있는 유모차 있어요?", "product": "P058", "facts": ["기내"]},
+  {"id": "r9", "question": "이 쇼핑몰에서 자전거도 팔아요?", "product": null, "facts": ["찾을 수 없"]}
+]
