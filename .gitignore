@@ -2,3 +2,7 @@
 __pycache__/
 data/*.npy
 eval/results.csv
+
+.env
+.env.*
+.streamlit/secrets.toml

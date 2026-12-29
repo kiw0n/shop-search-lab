@@ -10,7 +10,6 @@
 import re
 
 from db.connect import connect
-from search.vector import embed_query
 
 WORD_WEIGHT = 0.15  # 글자 점수를 섞는 비율
 
@@ -117,6 +116,8 @@ def word_scores(text: str, bodies: dict[str, str]) -> dict[str, float]:
 
 def meaning_scores(conn, text: str) -> dict[str, float]:
     """상품마다 질문과 가장 가까운 조각의 뜻 점수 (1에 가까울수록 가깝다)."""
+    from search.vector import embed_query
+
     n = conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
     rows = conn.execute(
         """SELECT c.product_id, 1 - v.distance FROM chunks_vec v JOIN chunks c ON c.id = v.rowid

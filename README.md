@@ -21,6 +21,23 @@ cd shop-search-lab
 
 임베딩 모델은 저장소에 없습니다. 검색을 처음 실행할 때 Hugging Face에서 자동으로 받습니다(약 470MB). 받아 두려면 아래 [시작하기](#시작하기)를 마친 뒤 `python try_search.py "CP-1005"`를 한 번 실행하세요.
 
+## 쿠팡 상품 검색
+
+챗봇은 기존 실습 카탈로그를 검색하고, 쿠팡 파트너스 API를 연결하면 쿠팡 상품도 답변에 참고합니다. 질문을 입력한 다음 필요에 따라 **쿠팡 검색어**를 다듬고 **쿠팡 상품 찾기**를 누르세요. 예를 들어 `10만 원 이하 무선 이어폰 추천해 줘`를 입력하면 `무선 이어폰`으로 쿠팡을 조회하고, 받은 후보에서 10만 원 이하 상품을 골라 보여 줍니다. 가격은 조회 시점 기준이며, 쿠팡에서 반환하는 최대 10개 후보를 대상으로 필터링합니다.
+
+실시간 조회에는 최종 승인된 쿠팡 파트너스 계정의 Access Key와 Secret Key가 필요합니다. 키를 서버 환경 변수 `COUPANG_ACCESS_KEY`와 `COUPANG_SECRET_KEY`에 설정한 뒤 같은 환경에서 앱을 시작하세요. macOS 기본 셸인 zsh에서는 아래처럼 키를 입력할 수 있습니다. 입력한 값은 화면에 표시되지 않습니다.
+
+```zsh
+read -rs 'COUPANG_ACCESS_KEY?쿠팡 Access Key: '
+echo
+read -rs 'COUPANG_SECRET_KEY?쿠팡 Secret Key: '
+echo
+export COUPANG_ACCESS_KEY COUPANG_SECRET_KEY
+python -m streamlit run app.py
+```
+
+키가 없거나 API 조회에 실패하면 **쿠팡에서 검색** 버튼으로 검색 페이지를 열 수 있습니다. API 조회는 앱 프로세스당 시간당 10회로 제한하며, 같은 검색어의 결과는 최대 5분간 재사용합니다. 여러 프로세스나 서비스에서 같은 키를 사용하면 쿠팡의 계정 한도를 공유합니다. [쿠팡 파트너스 이용 가이드](https://partners.coupangcdn.com/partners-guide/partners-guide-20241216163254.pdf#page=33)
+
 ## 폴더 구성
 
 ```

@@ -13,7 +13,7 @@ import subprocess
 
 def fake_answer(prompt: str) -> str:
     """프롬프트에 들어 있는 첫 번째 근거를 그대로 옮겨 답하는 가짜 LLM."""
-    m = re.search(r"\[(P\d{3})\] (.+)", prompt)
+    m = re.search(r"\[(P\d{3}|C\d+)\] (.+)", prompt)
     if not m:
         return "자료에서 찾을 수 없습니다."
     return f"{m.group(2)[:80]} [{m.group(1)}]"
@@ -30,5 +30,8 @@ def ask(prompt: str, system: str | None = None) -> str:
     else:
         cmd = ["claude", "-p", prompt]
     cmd[0] = shutil.which(cmd[0]) or cmd[0]  # Windows의 claude.cmd 도 찾는다
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=True)
+    env = os.environ.copy()
+    for name in ("COUPANG_ACCESS_KEY", "COUPANG_SECRET_KEY"):
+        env.pop(name, None)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=True, env=env)
     return result.stdout.strip()
